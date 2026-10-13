@@ -1,0 +1,10 @@
+import * as esbuild from 'esbuild';
+import {readFile,writeFile,mkdir} from 'node:fs/promises';
+const wasm=(await readFile('node_modules/manifold-3d/manifold.wasm')).toString('base64');
+const worker=await esbuild.build({entryPoints:['src/worker.js'],bundle:true,write:false,format:'iife',platform:'browser',external:['node:module'],minify:true,define:{WASM_BASE64:JSON.stringify(wasm),'import.meta.url':'""'}});
+const app=await esbuild.build({entryPoints:['src/app.js'],bundle:true,write:false,format:'iife',minify:true,define:{WORKER_SOURCE:JSON.stringify(worker.outputFiles[0].text)}});
+const template=await readFile('src/index.html','utf8'),css=await readFile('src/style.css','utf8');
+const licenses=await Promise.all(['three/LICENSE','manifold-3d/LICENSE'].map(p=>readFile('node_modules/'+p,'utf8')));
+const html=template.replace('/* APP_STYLE */',()=>css).replace('/* APP_CODE */',()=>app.outputFiles[0].text.replace(/<\/script/gi,'<\\/script')).replace('<!-- LICENSES -->','<!-- Bundled library licenses\n'+licenses.join('\n\n')+'\n-->');
+await mkdir('dist',{recursive:true});await writeFile('dist/ThinkerCAD.html',html);
+console.log(`Built dist/ThinkerCAD.html (${(Buffer.byteLength(html)/1048576).toFixed(2)} MB), fully embedded.`);
