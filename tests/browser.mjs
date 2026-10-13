@@ -10,9 +10,18 @@ page.on('pageerror',e=>{errors.push(e.message);console.error('PAGE ERROR',e.mess
 await context.setOffline(true);
 await page.goto(pathToFileURL(process.cwd()+'/dist/ThinkerCAD.html').href);
 await page.waitForFunction(()=>window.ThinkerCAD?.ready===true,null,{timeout:15000}).catch(async e=>{console.log(await page.locator('body').innerText());console.log(errors);await page.screenshot({path:'test-results/startup-error.png'});await browser.close();throw e});
+assert.match(await page.locator('#buildId').innerText(),/^Build \d{8}\.\d{6}$/);
+const firstName=await page.locator('#projectName').inputValue();assert.notEqual(firstName,'Untitled project');await page.click('#generateName');assert.notEqual(await page.locator('#projectName').inputValue(),firstName);
 await page.screenshot({path:'test-results/empty.png'});
 await page.click('[data-shape="box"]');
 await page.waitForFunction(()=>window.ThinkerCAD.getProject().nodes.length===1);
+assert.equal(await page.locator('#presetColors button').count(),12);
+await page.locator('#color').fill('#123456');await page.locator('#color').dispatchEvent('change');await page.waitForFunction(()=>window.ThinkerCAD.getProject().nodes[0].color==='#123456');
+await page.click('#saveColor');await page.waitForFunction(()=>window.ThinkerCAD.getProject().savedColors.includes('#123456'));
+await page.locator('#presetColors button').first().click();await page.waitForFunction(()=>window.ThinkerCAD.getProject().nodes[0].color==='#e6a06b');
+assert.equal(await page.locator('#projectColors button[title="#123456"]').count(),1);
+await page.waitForFunction(()=>document.getElementById('busy').hidden);await page.keyboard.press('Escape');
+await page.mouse.move(260,240);await page.mouse.down();for(const [x,y]of [[1120,240],[1120,850],[260,850],[260,240]])await page.mouse.move(x,y,{steps:5});await page.mouse.up();assert.equal(await page.locator('#selectionCount').innerText(),'1 SELECTED');
 await page.locator('#size0').fill('32.125');await page.locator('#size0').press('Tab');
 await page.waitForFunction(()=>window.ThinkerCAD.getProject().nodes[0].size[0]===32.125);
 await page.locator('#size1').fill('24.5');await page.locator('#size1').press('Tab');
@@ -43,6 +52,7 @@ await page.locator('#rotation2').fill('30');await page.locator('#rotation2').pre
 await page.locator('#size0').fill('80');await page.locator('#size0').press('Tab');await page.waitForFunction(()=>window.ThinkerCAD.getProject().nodes[0].size[0]===80);
 const transformed=await page.evaluate(()=>window.ThinkerCAD.getBounds());await page.click('#ungroup');await page.waitForFunction(()=>window.ThinkerCAD.getProject().nodes.length===5);await page.click('#group');await page.waitForFunction(()=>window.ThinkerCAD.getProject().nodes.length===1);const regrouped=await page.evaluate(()=>window.ThinkerCAD.getBounds());for(const key of ['min','max'])for(let k=0;k<3;k++)assert.ok(Math.abs(regrouped[key][k]-transformed[key][k])<.0001);
 await page.setInputFiles('#projectFile','test-results/precision.thinkercad.json');await page.click('#confirmYes');await page.waitForFunction(()=>window.ThinkerCAD.getProject().nodes.length===1&&window.ThinkerCAD.getProject().nodes[0].size[0]===32.125);
+assert.ok((await page.evaluate(()=>window.ThinkerCAD.getProject().savedColors)).includes('#123456'));
 await page.setInputFiles('#stlFile','test-results/precision-box.stl');await page.waitForFunction(()=>window.ThinkerCAD.getProject().nodes.length===2);const imported=await page.evaluate(()=>window.ThinkerCAD.getProject().nodes[1]);assert.deepEqual(imported.size,[32.125,24.5,8]);
 await page.click('#help');await page.screenshot({path:'test-results/guide.png'});await page.click('[data-close="helpDialog"]');
 assert.equal(requests.filter(u=>/^https?:/.test(u)).length,0,'No network requests are allowed');assert.deepEqual(errors,[]);

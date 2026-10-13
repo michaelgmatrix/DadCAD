@@ -5,6 +5,8 @@ const worker=await esbuild.build({entryPoints:['src/worker.js'],bundle:true,writ
 const app=await esbuild.build({entryPoints:['src/app.js'],bundle:true,write:false,format:'iife',minify:true,define:{WORKER_SOURCE:JSON.stringify(worker.outputFiles[0].text)}});
 const template=await readFile('src/index.html','utf8'),css=await readFile('src/style.css','utf8');
 const licenses=await Promise.all(['three/LICENSE','manifold-3d/LICENSE'].map(p=>readFile('node_modules/'+p,'utf8')));
-const html=template.replace('/* APP_STYLE */',()=>css).replace('/* APP_CODE */',()=>app.outputFiles[0].text.replace(/<\/script/gi,'<\\/script')).replace('<!-- LICENSES -->','<!-- Bundled library licenses\n'+licenses.join('\n\n')+'\n-->');
+const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(new Date()).map(p=>[p.type,p.value]));
+const buildId=`${parts.year}${parts.month}${parts.day}.${parts.hour}${parts.minute}${parts.second}`;
+const html=template.replace('__BUILD_ID__',buildId).replace('/* APP_STYLE */',()=>css).replace('/* APP_CODE */',()=>app.outputFiles[0].text.replace(/<\/script/gi,'<\\/script')).replace('<!-- LICENSES -->','<!-- Bundled library licenses\n'+licenses.join('\n\n')+'\n-->');
 await mkdir('dist',{recursive:true});await writeFile('dist/ThinkerCAD.html',html);
 console.log(`Built dist/ThinkerCAD.html (${(Buffer.byteLength(html)/1048576).toFixed(2)} MB), fully embedded.`);
