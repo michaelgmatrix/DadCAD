@@ -1,6 +1,10 @@
 # DadCAD — Portable Offline Solid CAD
 
-**DadCAD** is a single-file, zero-dependency, offline browser CAD workshop for 3D printing and Unity. Copy [`dist/DadCAD.html`](dist/DadCAD.html) to any desktop computer and open it directly in a modern browser—no installation, server, account, or internet connection required.
+**DadCAD** is a single-file, zero-dependency, offline browser CAD workshop for 3D printing and Unity.
+
+👉 [**Launch DadCAD Live in Your Browser (GitHub Pages)**](https://michaelgmatrix.github.io/DadCAD/) · [**Download Offline Release (`v1.0.0`)**](https://github.com/michaelgmatrix/DadCAD/releases/latest)
+
+You can also copy [`dist/DadCAD.html`](dist/DadCAD.html) to any desktop computer and open it directly in a modern browser—no installation, server, account, or internet connection required.
 
 ![DadCAD Day Mode & Carbon Fiber Surface Preview](docs/images/night-mode-surface.png)
 
@@ -35,9 +39,11 @@
 
 ## Quick Start
 
-1. Download **`DadCAD.html`** from the [**Latest Release**](https://github.com/michaelgmatrix/DadCAD/releases/latest) (or open [`dist/DadCAD.html`](dist/DadCAD.html) from this repository).
-2. Double-click `DadCAD.html` to open it in any desktop browser with WebGL2 and WebAssembly support (Chrome, Edge, Firefox, Safari).
-3. Click or drag a shape onto the workplane to start modeling.
+- **Run Online**: Open [**https://michaelgmatrix.github.io/DadCAD/**](https://michaelgmatrix.github.io/DadCAD/) directly in any desktop browser with WebGL2 and WebAssembly support (Chrome, Edge, Firefox, Safari).
+- **Run Offline**:
+  1. Download **`DadCAD.html`** from the [**Latest Release**](https://github.com/michaelgmatrix/DadCAD/releases/latest) (or open [`dist/DadCAD.html`](dist/DadCAD.html) from this repository).
+  2. Double-click `DadCAD.html` to open it locally.
+  3. Click or drag a shape onto the workplane to start modeling.
 
 ---
 

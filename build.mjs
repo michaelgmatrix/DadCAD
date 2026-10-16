@@ -8,5 +8,5 @@ const licenses=await Promise.all(['three/LICENSE','manifold-3d/LICENSE'].map(p=>
 const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(new Date()).map(p=>[p.type,p.value]));
 const buildId=`${parts.year}${parts.month}${parts.day}.${parts.hour}${parts.minute}${parts.second}`;
 const html=template.replace('__BUILD_ID__',buildId).replace('/* APP_STYLE */',()=>css).replace('/* APP_CODE */',()=>app.outputFiles[0].text.replace(/<\/script/gi,'<\\/script')).replace('<!-- LICENSES -->','<!-- Bundled library licenses\n'+licenses.join('\n\n')+'\n-->');
-await mkdir('dist',{recursive:true});await writeFile('dist/DadCAD.html',html);await writeFile('dist/ThinkerCAD.html',html);
-console.log(`Built dist/DadCAD.html and dist/ThinkerCAD.html (${(Buffer.byteLength(html)/1048576).toFixed(2)} MB), fully embedded.`);
+await mkdir('dist',{recursive:true});await writeFile('dist/DadCAD.html',html);await writeFile('dist/index.html',html);
+console.log(`Built dist/DadCAD.html and dist/index.html (${(Buffer.byteLength(html)/1048576).toFixed(2)} MB), fully embedded.`);
