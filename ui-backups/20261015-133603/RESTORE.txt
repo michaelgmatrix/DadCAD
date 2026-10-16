@@ -1,0 +1,1 @@
+Use the Classic layout button in the app to undo the layout immediately. These files are the exact pre-change source and builds. Restoring them manually also replaces any subsequent edits to those files.

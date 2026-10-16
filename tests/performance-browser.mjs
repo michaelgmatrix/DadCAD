@@ -1,0 +1,41 @@
+import {pathToFileURL} from 'node:url';
+import assert from 'node:assert/strict';
+const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
+const browser=await chromium.launch({headless:false,channel:'chrome',args:['--use-angle=metal','--ignore-gpu-blocklist']});
+try{
+  const page=await browser.newPage({viewport:{width:1440,height:960}}),errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.goto(pathToFileURL(process.cwd()+'/dist/DadCAD.html').href);
+  await page.waitForFunction(()=>window.DadCAD?.ready);
+  await page.click('[data-shape="sphere"]');
+  await page.waitForFunction(()=>window.DadCAD.getProject().nodes.length===1&&document.getElementById('busy').hidden);
+  await page.evaluate(()=>{const el=document.getElementById('segments');el.value='128';el.dispatchEvent(new Event('change'));});
+  await page.waitForFunction(()=>window.DadCAD.getProject().nodes[0].segments===128&&document.getElementById('busy').hidden);
+  await page.click('[data-view="top"]');
+  await page.waitForTimeout(100);
+  const before=await page.evaluate(()=>window.DadCAD.getProject().nodes[0].position);
+  const start=await page.evaluate(()=>window.DadCAD.projectPoint([5,4,15]));
+  await page.evaluate(()=>{window.paletteChanges=0;window.paletteObserver=new MutationObserver(records=>window.paletteChanges+=records.length);window.paletteObserver.observe(document.getElementById('presetColors'),{childList:true});});
+  await page.mouse.move(start.x,start.y);await page.mouse.down();
+  await page.mouse.move(start.x+80,start.y+30,{steps:40});
+  const during=await page.evaluate(()=>({position:window.DadCAD.getProject().nodes[0].position,changes:window.paletteChanges}));
+  assert.notDeepEqual(during.position,before,'drag must move the dense sphere');
+  assert.equal(during.changes,0,'drag must not rebuild the color controls');
+  await page.mouse.up();
+  const after=await page.evaluate(()=>window.DadCAD.getProject().nodes[0].position);
+  assert.notDeepEqual(after,before);assert.equal(after[2],before[2]);
+  await page.click('#undo');
+  await page.waitForFunction(position=>JSON.stringify(window.DadCAD.getProject().nodes[0].position)===JSON.stringify(position),before);
+  // A burst ending before animation-frame processing must preserve the final sample.
+  await page.waitForTimeout(100);
+  const point=await page.evaluate(()=>window.DadCAD.projectPoint([5,4,15]));
+  await page.mouse.move(point.x,point.y);await page.mouse.down();
+  await page.evaluate(({x,y})=>{const canvas=document.querySelector('#canvasHost canvas');for(let i=1;i<=20;i++)canvas.dispatchEvent(new PointerEvent('pointermove',{pointerId:1,clientX:x+i*4,clientY:y+30,buttons:1,bubbles:true}));canvas.dispatchEvent(new PointerEvent('pointerup',{pointerId:1,clientX:x+80,clientY:y+30,bubbles:true}));},point);
+  await page.mouse.up();
+  const burst=await page.evaluate(()=>window.DadCAD.getProject().nodes[0].position);
+  assert.deepEqual(burst,after,'pointer-up must flush the final queued move');
+  await page.waitForTimeout(250);const frames=await page.evaluate(()=>window.DadCAD.getRenderCount());
+  await page.waitForTimeout(350);assert.equal(await page.evaluate(()=>window.DadCAD.getRenderCount()),frames,'idle app must stop drawing');
+  assert.deepEqual(errors,[]);
+  console.log(JSON.stringify({result:'PASS',checks:['128-segment sphere dragging','no palette rebuild during drag','drag undo','final queued pointer sample','no idle redraw','no browser errors'],before,after}));
+}finally{await browser.close();}
