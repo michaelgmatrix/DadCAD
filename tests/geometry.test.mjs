@@ -146,3 +146,59 @@ test('hole coplanar with solid base cuts through completely without leaving a th
     }
   }
 });
+
+import * as THREE from 'three';
+import {runInNewContext} from 'node:vm';
+import {resizeWorldNode} from '../src/ruler.js';
+
+const factory=readFileSync(new URL('../src/app.js',import.meta.url),'utf8').match(/^function newNode.*$/m)[0];
+const newShape=runInNewContext('('+factory+')',{crypto:globalThis.crypto});
+const makeShape=(...args)=>structuredClone(newShape(...args));
+function renderedPoints(n){
+  const vertices=(n.mesh||primitive(n.type,n.segments)).vertices;
+  const object=new THREE.Object3D();
+  object.position.fromArray(n.position);
+  object.rotation.set(...n.rotation.map(v=>v*Math.PI/180),'ZYX');
+  object.scale.fromArray(n.size);
+  object.updateMatrix();
+  return Array.from({length:vertices.length/3},(_,i)=>new THREE.Vector3().fromArray(vertices,i*3).applyMatrix4(object.matrix));
+}
+test('default hex has six equal sides and its rotated through cut matches preview and STL',()=>{
+  const hole=makeShape('hex',{hole:true,rotation:[0,0,23]});
+  const rim=renderedPoints(hole).filter(p=>p.z===20).sort((a,b)=>Math.atan2(a.y,a.x)-Math.atan2(b.y,b.x));
+  assert.equal(rim.length,6);
+  rim.forEach((p,i)=>near(p.distanceTo(rim[(i+1)%6]),10));
+  const parts=[node('box',{size:[40,40,20]}),hole],removed=150*Math.sqrt(3)*20;
+  near(previewCuts(parts)[0].removedVolume,removed,.001);
+  near(inspectSTL(combine(parts,'stl').buffer).volume,32000-removed,.002);
+  const vertices=combine(parts,'raw').mesh.vertices;
+  for(const p of rim)assert.ok(vertices.some((v,i)=>i%3===0&&p.distanceTo(new THREE.Vector3().fromArray(vertices,i))<1e-5));
+});
+test('near-bottom cutters preserve the designed floor and do not extend other holes',()=>{
+  const parts=[node(),node('hex',{id:'a',hole:true,size:[5,4,10],position:[-5,0,5.1],rotation:[0,0,31]}),
+    node('box',{id:'b',hole:true,size:[3,4,5],position:[5,0,12]})];
+  near(previewCuts(parts)[0].removedVolume,210);
+  near(combine(parts).stats.volume,7790);
+});
+for(const type of ['box','hex','sphere','torus','cone','cylinder','paraboloid','wedge']){
+  test(type+' preserves geometry through compound rotation and world-axis scaling',()=>{
+    const n=makeShape(type,{segments:32,size:[13,21,9]});
+    const volume=combine([n]).stats.volume;
+    n.rotation=[37,-19,53];
+    const expected=renderedPoints(n),result=combine([n],'raw');
+    near(result.stats.volume,volume,.001);
+    const v=result.mesh.vertices;
+    for(let i=0;i<v.length;i+=3){
+      const p=new THREE.Vector3().fromArray(v,i);
+      assert.ok(expected.some(q=>q.distanceTo(p)<1e-5));
+    }
+    const raw=primitive(type,n.segments),g=new THREE.BufferGeometry();
+    g.setAttribute('position',new THREE.Float32BufferAttribute(raw.vertices,3));
+    g.setIndex(raw.triangles);
+    const anchor=[2,-4,6],factors=[1.5,.7,1.2];
+    const resized=resizeWorldNode(n,g,anchor,factors);
+    renderedPoints(resized).forEach((p,i)=>p.toArray().forEach((x,j)=>
+      near(x,anchor[j]+(expected[i].getComponent(j)-anchor[j])*factors[j])));
+    near(combine([resized]).stats.volume,volume*1.5*.7*1.2,.002);
+  });
+}

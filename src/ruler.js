@@ -11,20 +11,21 @@ export function resizeWorldNode(node,geometry,anchor,factors){
   const transform=new THREE.Matrix4().compose(new THREE.Vector3(...node.position),new THREE.Quaternion().setFromEuler(new THREE.Euler(...node.rotation.map(v=>v*Math.PI/180),'ZYX')),new THREE.Vector3(...node.size));
   const stretch=new THREE.Matrix4().makeTranslation(...anchor).multiply(new THREE.Matrix4().makeScale(...factors)).multiply(new THREE.Matrix4().makeTranslation(...anchor.map(v=>-v)));
   const final=stretch.clone().multiply(transform),p=new THREE.Vector3(),box=new THREE.Box3(),vertices=[],attr=geometry.getAttribute('position');
+  // A diagonal world stretch can stay local when each local axis remains parallel.
+  const scale=[0,1,2].map(i=>new THREE.Vector3().setFromMatrixColumn(final,i).length());
+  const aligned=scale.every((length,i)=>{
+    const before=new THREE.Vector3().setFromMatrixColumn(transform,i).normalize();
+    const after=new THREE.Vector3().setFromMatrixColumn(final,i).normalize();
+    return before.distanceTo(after)<1e-12;
+  });
+  if(aligned){
+    if(scale.some(v=>v<.01||v>10000))throw new RangeError('Dimensions must be 0.01–10,000 mm.');
+    return {...node,position:new THREE.Vector3().setFromMatrixPosition(final).toArray(),size:scale};
+  }
+  // Shear cannot be expressed by the project's rotation and local dimensions.
   for(let i=0;i<attr.count;i++){p.fromBufferAttribute(attr,i).applyMatrix4(final);vertices.push(...p.toArray());box.expandByPoint(p);}
   const size=box.getSize(new THREE.Vector3()).toArray(),position=box.getCenter(new THREE.Vector3()).toArray();
-  if(size.some(v=>v<.01||v>10000))throw Error('Dimensions must be 0.01–10,000 mm.');
-  // Preserve editable primitives whenever world scaling introduces no shear.
-  // The previous implementation baked every resize, disabling curve resolution.
-  if(!node.mesh&&!node.edgeTreatment&&!node.sources){
-    const columns=[0,1,2].map(i=>new THREE.Vector3().setFromMatrixColumn(final,i).normalize());
-    if(Math.abs(columns[0].dot(columns[1]))<1e-8&&Math.abs(columns[0].dot(columns[2]))<1e-8&&Math.abs(columns[1].dot(columns[2]))<1e-8){
-      const center=new THREE.Vector3(),quaternion=new THREE.Quaternion(),scale=new THREE.Vector3();final.decompose(center,quaternion,scale);
-      if(scale.toArray().some(v=>v<.01||v>10000))throw Error('Dimensions must be 0.01–10,000 mm.');
-      const euler=new THREE.Euler().setFromQuaternion(quaternion,'ZYX');
-      return {...node,position:center.toArray(),size:scale.toArray(),rotation:[euler.x,euler.y,euler.z].map(v=>v*180/Math.PI)};
-    }
-  }
+  if(size.some(v=>v<.01||v>10000))throw new RangeError('Dimensions must be 0.01–10,000 mm.');
   const out={...node,type:node.sources?'group':'mesh',size,position,rotation:[0,0,0],mesh:{vertices:vertices.map((v,i)=>(v-position[i%3])/size[i%3]),triangles:geometry.index?Array.from(geometry.index.array):Array.from({length:attr.count},(_,i)=>i)}};
   delete out.edgeTreatment;
   if(node.sources){const source=final.clone().multiply(new THREE.Matrix4().makeScale(...node.sourceSize.map(v=>1/v))).multiply(new THREE.Matrix4().makeTranslation(...node.sourceCenter.map(v=>-v)));if(node.sourceTransform)source.multiply(new THREE.Matrix4().fromArray(node.sourceTransform));out.sourceTransform=source.toArray();out.sourceSize=[...size];out.sourceCenter=[...position];}

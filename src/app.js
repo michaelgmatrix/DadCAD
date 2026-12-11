@@ -6,7 +6,6 @@ import {findPlacement,findDuplicatePlacement} from './placement.js';
 import {Ruler,rulerMeasurement,rulerGapMeasurement,resizeWorldNode} from './ruler.js';
 import {EdgeEditor,edgeSignature} from './edge-editor.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {prepareHeightResize,resizeHeightFromStart} from './height-resize.js';
 import {createHoleOutline} from './hole-outline.js';
 import {createHoleMaterial,markSolidSurface} from './hole-material.js';
 import {CutPreview} from './cut-preview.js';
@@ -42,7 +41,7 @@ function project(){return {format:'dadcad',version:1,units:'mm',name:$('projectN
 async function restore(s){await ensureAll(s.nodes);nodes=clone(s.nodes);savedColors=cleanColors(s.savedColors);selected=new Set(s.selected.filter(id=>nodes.some(n=>n.id===id)));$('projectName').value=s.name;ruler?.loadState(s.ruler);rebuild();changed()}
 async function commit(fn){const before=snapshot();try{await fn();for(const n of nodes){if(n.size.some(v=>!Number.isFinite(v)||v<.01||v>10000)||n.position.some(v=>!Number.isFinite(v)||Math.abs(v)>100000)||n.rotation.some(v=>!Number.isFinite(v)))throw Error('Dimensions must be 0.01–10,000 mm and positions within ±100,000 mm.')}await ensureAll(nodes);pushUndo(before);rebuild();changed()}catch(e){nodes=before.nodes;savedColors=cleanColors(before.savedColors);selected=new Set(before.selected);rebuild();throw e}}
 function selection(){return nodes.filter(n=>selected.has(n.id))}
-function newNode(type,overrides={}){return {id:crypto.randomUUID(),type,name:({box:'Box',cylinder:'Cylinder',sphere:'Sphere',cone:'Cone',paraboloid:'Paraboloid',wedge:'Wedge',torus:'Torus',hex:'Hexagon',mesh:'Imported mesh',group:'Group'})[type],size:type==='torus'?[30,30,9]:[20,20,20],position:type==='torus'?[0,0,4.5]:[0,0,10],rotation:[0,0,0],segments:64,color:'#e6a06b',hole:false,...overrides}}
+function newNode(type,overrides={}){return {id:crypto.randomUUID(),type,name:({box:'Box',cylinder:'Cylinder',sphere:'Sphere',cone:'Cone',paraboloid:'Paraboloid',wedge:'Wedge',torus:'Torus',hex:'Hexagon',mesh:'Imported mesh',group:'Group'})[type],size:type==='torus'?[30,30,9]:type==='hex'?[20,10*Math.sqrt(3),20]:[20,20,20],position:type==='torus'?[0,0,4.5]:[0,0,10],rotation:[0,0,0],segments:64,color:'#e6a06b',hole:false,...overrides}}
 const geometryCache=new Map(), meshCacheSource=new Map(), objects=new Map();
 function key(n){return n.mesh?n.id+':mesh':n.type+':'+n.segments}
 async function ensure(n){const k=key(n),source=n.mesh?JSON.stringify(n.mesh):null;if(geometryCache.has(k)&&(!n.mesh||meshCacheSource.get(k)===source))return;if(geometryCache.has(k)){geometryCache.get(k).dispose();geometryCache.delete(k)}const data=n.mesh||await engine('primitive',n.type,n.segments);if(n.mesh)meshCacheSource.set(k,source);storeGeometry(n,data)}
@@ -252,19 +251,43 @@ renderer.domElement.addEventListener('pointerdown',e=>{
   dragState={x:e.clientX,y:e.clientY,start,plane,initial:selection().map(n=>({id:n.id,position:[...n.position]})),snapshot:snapshot(),moving:false};
   renderer.domElement.setPointerCapture(e.pointerId);
 });
+// Always stretch the original vertices, including when Shift changes mid-drag.
+function resizeDrag(td,anchor,factors){
+  let updates;
+  try{
+    updates=td.originals.map(({node,geometry})=>resizeWorldNode(node,geometry,anchor,factors));
+  }catch(error){
+    if(error instanceof RangeError)return;
+    throw error;
+  }
+  if(updates.some(n=>n.position.some(v=>Math.abs(v)>100000)))return;
+  let refresh=false;
+  for(const next of updates){
+    const index=nodes.findIndex(n=>n.id===next.id),previous=nodes[index];
+    nodes[index]=next;
+    if(previous.mesh!==next.mesh){
+      if(next.mesh){
+        geometryCache.get(key(next))?.dispose();
+        storeGeometry(next,next.mesh);
+      }
+      refresh=true;
+    }else applyObject(next);
+  }
+  if(refresh)rebuild();
+  else{
+    updateTinkercadGizmo(tinkercadGizmo,bounds(),isDark);
+    updateInspector(true);
+    invalidate();
+  }
+}
 function processPointerMove(e){
   if(edgeEditor?.active){edgeEditor.hover(e);return;}
   if(lassoState){moveLasso(e);return}
   if(tinkercadDrag){
     const td=tinkercadDrag;
     if(!td.moving&&Math.hypot(e.clientX-td.startX,e.clientY-td.startY)<3)return;
-    if(!td.moving&&td.type==='resize-top'){
-      let preparedAny=false;
-      for(const initial of td.initialNodes){
-        const n=nodes.find(n=>n.id===initial.id),prepared=prepareHeightResize(n,objects.get(n.id).geometry);
-        if(prepared){const oldKey=key(n),oldGeometry=geometryCache.get(oldKey);Object.assign(n,prepared);storeGeometry(n,n.mesh);if(oldKey===key(n))oldGeometry.dispose();preparedAny=true;}
-      }
-      if(preparedAny){rebuild();td.initialNodes=selection().map(n=>({id:n.id,size:[...n.size],position:[...n.position],rotation:[...n.rotation]}));}
+    if(!td.moving&&td.type.startsWith('resize-')){
+      td.originals=selection().map(node=>({node,geometry:objects.get(node.id).geometry}));
     }
     td.moving=true;
     setRay(e);
@@ -301,74 +324,21 @@ function processPointerMove(e){
         newD=Math.max(0.01,Math.min(10000,newD));
         sFactorX=newW/W0; sFactorY=newD/D0; sFactorZ=1;
       }
-      for(const item of td.initialNodes){
-        const n=nodes.find(n=>n.id===item.id);
-        n.size[0]=Math.max(0.01,Math.min(10000,Math.round(item.size[0]*sFactorX*100)/100));
-        n.size[1]=Math.max(0.01,Math.min(10000,Math.round(item.size[1]*sFactorY*100)/100));
-        if(isProportional) n.size[2]=Math.max(0.01,Math.min(10000,Math.round(item.size[2]*sFactorZ*100)/100));
-        n.position[0]=anchorX+(item.position[0]-anchorX)*sFactorX;
-        n.position[1]=anchorY+(item.position[1]-anchorY)*sFactorY;
-        if(isProportional) n.position[2]=anchorZ+(item.position[2]-anchorZ)*sFactorZ;
-        applyObject(n);
-      }
-      updateTinkercadGizmo(tinkercadGizmo,bounds(),isDark);
-      updateInspector(true);
-
-      invalidate();
+      resizeDrag(td,[anchorX,anchorY,anchorZ],[sFactorX,sFactorY,sFactorZ]);
     }else if(td.type==='resize-mid'){
-      const isProportional=Boolean(e.shiftKey);
-      const speedFactor=(e.ctrlKey||e.metaKey)?0.5:1;
-      const axis=td.userData.axis, sign=td.userData.sign;
-      const W0=td.initialBounds.size.x, D0=td.initialBounds.size.y;
-      let delta=((axis==='x'?curPt.x-td.startPt.x:curPt.y-td.startPt.y)*speedFactor);
-      if(isProportional){
-        const origDim=axis==='x'?W0:D0;
-        let newDim=origDim+delta*sign;
-        if(snap)newDim=Math.max(0.01,Math.round(newDim/snap)*snap);
-        const s=Math.max(0.01,newDim)/origDim;
-        const anchorX=axis==='x'?(sign===1?td.initialBounds.min.x:td.initialBounds.max.x):td.initialBounds.center.x;
-        const anchorY=axis==='y'?(sign===1?td.initialBounds.min.y:td.initialBounds.max.y):td.initialBounds.center.y;
-        for(const item of td.initialNodes){
-          const n=nodes.find(n=>n.id===item.id);
-          n.size[0]=Math.max(0.01,Math.min(10000,Math.round(item.size[0]*s*100)/100));
-          n.size[1]=Math.max(0.01,Math.min(10000,Math.round(item.size[1]*s*100)/100));
-          n.position[0]=anchorX+(item.position[0]-anchorX)*s;
-          n.position[1]=anchorY+(item.position[1]-anchorY)*s;
-          applyObject(n);
-        }
-        updateTinkercadGizmo(tinkercadGizmo,bounds(),isDark);
-        updateInspector(true);
-
-      }else if(axis==='x'){
-        let newW=W0+delta*sign;
-        if(snap)newW=Math.round(newW/snap)*snap;
-        newW=Math.max(0.01,Math.min(10000,newW));
-        const s=newW/W0, anchorX=sign===1?td.initialBounds.min.x:td.initialBounds.max.x;
-        for(const item of td.initialNodes){
-          const n=nodes.find(n=>n.id===item.id);
-          n.size[0]=Math.max(0.01,Math.min(10000,Math.round(item.size[0]*s*100)/100));
-          n.position[0]=anchorX+(item.position[0]-anchorX)*s;
-          applyObject(n);
-        }
-        updateTinkercadGizmo(tinkercadGizmo,bounds(),isDark);
-        updateInspector(true);
-
-      }else{
-        let newD=D0+delta*sign;
-        if(snap)newD=Math.round(newD/snap)*snap;
-        newD=Math.max(0.01,Math.min(10000,newD));
-        const s=newD/D0, anchorY=sign===1?td.initialBounds.min.y:td.initialBounds.max.y;
-        for(const item of td.initialNodes){
-          const n=nodes.find(n=>n.id===item.id);
-          n.size[1]=Math.max(0.01,Math.min(10000,Math.round(item.size[1]*s*100)/100));
-          n.position[1]=anchorY+(item.position[1]-anchorY)*s;
-          applyObject(n);
-        }
-        updateTinkercadGizmo(tinkercadGizmo,bounds(),isDark);
-        updateInspector(true);
-
-      }
-      invalidate();
+      const {axis,sign}=td.userData;
+      const {min,max,center,size}=td.initialBounds;
+      const delta=(curPt[axis]-td.startPt[axis])*(e.ctrlKey||e.metaKey?0.5:1);
+      let length=size[axis]+delta*sign;
+      if(snap)length=Math.round(length/snap)*snap;
+      const ratio=Math.max(.01,Math.min(10000,length))/size[axis];
+      const anchor=center.clone();
+      anchor[axis]=(sign===1?min:max)[axis];
+      anchor.z=min.z;
+      const factors=new THREE.Vector3(1,1,1);
+      if(e.shiftKey)factors.setScalar(ratio);
+      else factors[axis]=ratio;
+      resizeDrag(td,anchor.toArray(),factors.toArray());
     }else if(td.type==='resize-top'){
       const isProportional=Boolean(e.shiftKey);
       const speedFactor=(e.ctrlKey||e.metaKey)?0.5:1;
@@ -377,16 +347,8 @@ function processPointerMove(e){
       let newH=H0+delta;
       if(snap)newH=Math.round(newH/snap)*snap;
       newH=Math.max(0.01,Math.min(10000,newH));
-      const updates=td.initialNodes.map(item=>resizeHeightFromStart(item,td.initialBounds,newH,isProportional));
-      if(updates.some(update=>!update))return;
-      for(let i=0;i<td.initialNodes.length;i++){
-        const n=nodes.find(n=>n.id===td.initialNodes[i].id);
-        Object.assign(n,updates[i]);applyObject(n);
-      }
-      updateTinkercadGizmo(tinkercadGizmo,bounds(),isDark);
-      updateInspector(true);
-
-      invalidate();
+      const ratio=newH/H0, {center,min}=td.initialBounds;
+      resizeDrag(td,[center.x,center.y,min.z],isProportional?[ratio,ratio,ratio]:[1,1,ratio]);
     }else if(td.type==='elevate'){
       const factor=getModifierFactor(e);
       let delta=heightDragDelta(camera,renderer.domElement.clientHeight,e.clientX-td.startX,e.clientY-td.startY)*factor;
@@ -423,7 +385,7 @@ function processPointerMove(e){
         const qInit=new THREE.Quaternion().setFromEuler(new THREE.Euler(...item.rotation.map(x=>x*rad),'ZYX'));
         const qNew=qDelta.clone().multiply(qInit);
         const eNew=new THREE.Euler().setFromQuaternion(qNew,'ZYX');
-        n.rotation=[Math.round(eNew.x/rad*100)/100,Math.round(eNew.y/rad*100)/100,Math.round(eNew.z/rad*100)/100];
+        n.rotation=[eNew.x/rad,eNew.y/rad,eNew.z/rad];
         applyObject(n);
       }
       updateTinkercadGizmo(tinkercadGizmo,bounds(),isDark);

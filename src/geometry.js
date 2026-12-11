@@ -156,11 +156,7 @@ export function combine(nodes, format='mesh') {
     if (!solids.length) throw Error('Select at least one solid. Hole objects cannot be exported alone.');
     let result=own(held,wasm.Manifold.union(solids));
     if(holes.length) {
-      let h=own(held,wasm.Manifold.union(holes));
-      const sb=result.boundingBox(), hb=h.boundingBox();
-      if(hb.min[2] >= sb.min[2] - 0.05 && hb.min[2] <= sb.min[2] + 0.15) {
-        h = own(held, wasm.Manifold.union([h, own(held, h.translate([0, 0, -0.2]))]));
-      }
+      const h=own(held,wasm.Manifold.union(holes));
       result=own(held,result.subtract(h));
     }
     check(result);
@@ -185,11 +181,7 @@ export function previewCuts(nodes) {
     for(const node of nodes.filter(n=>!n.hole)) {
       const solid=evaluate(node,held), sb=solid.boundingBox();
       if(sb.min.some((v,i)=>v>=hb.max[i]||sb.max[i]<=hb.min[i]))continue;
-      let effectiveCutter = cutter;
-      if(hb.min[2] >= sb.min[2] - 0.05 && hb.min[2] <= sb.min[2] + 0.15) {
-        effectiveCutter = own(held, wasm.Manifold.union([cutter, own(held, cutter.translate([0, 0, -0.2]))]));
-      }
-      const result=own(held,solid.intersect(effectiveCutter));
+      const result=own(held,solid.intersect(cutter));
       if(result.status()!=='NoError')throw Error('Could not calculate the hole intersection.');
       const removed=result.volume();
       if(removed<=Math.max(1e-10,solid.volume()*1e-10))continue;
